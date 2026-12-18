@@ -107,6 +107,37 @@ printf '# older: notes\n\n- [ ] one\n- [x] two\n' >"$PROJ/older/.scratch/trails/
 assert_eq "$("$TRAILS" checklist --count "$PROJ/older")" "☑ 1/2 · " "the old file counted"
 assert_file "$PROJ/older/.scratch/trails/notes.md" "and left where it is"
 
+# Given a trail's window, the count keeps the checklist's path in it (@trails_checklist), on the
+# server whose status line asked ($TMUX), and the status line counts that file with awk alone
+# from then on, without starting trails: the same count, read afresh each time, so an edit from
+# outside trails (another editor, a synced folder) shows.
+tmux new-session -d -s counted -c "$PROJ" 'sleep 300'
+cw=$(tmux display-message -p -t counted '#{window_id}')
+sock=$(tmux display-message -p '#{socket_path}')
+before=$("$TRAILS" checklist --count "$PROJ")
+assert_eq "$(TMUX="$sock,0,0" "$TRAILS" checklist --count "$PROJ" "$cw")" "$before" "the count, as without a window"
+assert_eq "$(tmux show-options -wqv -t "$cw" @trails_checklist)" "$NOTES" "the checklist's path, kept in the window"
+"$TRAILS" tmux-config | grep '^set -g @trails_count_awk ' | tmux source-file - || fail "@trails_count_awk not in tmux-config"
+count_awk=$(tmux show-options -gqv @trails_count_awk)
+assert_eq "$(awk "$count_awk" "$NOTES")" "$before" "the status line's awk counts as trails does"
+printf -- '- [ ] added elsewhere\n' >>"$NOTES"
+assert_eq "$(awk "$count_awk" "$NOTES")" "$("$TRAILS" checklist --count "$PROJ")" "an edit from outside trails, counted"
+[ "$(awk "$count_awk" "$NOTES")" != "$before" ] || fail "the edit from outside trails didn't change the count"
+assert_eq "$(awk "$count_awk" "$T/no-checklist.md" 2>/dev/null)" "" "no checklist file: no count"
+# Outside tmux, or with no window, nothing is kept.
+assert_eq "$("$TRAILS" checklist --count "$PROJ" "$cw")" "$("$TRAILS" checklist --count "$PROJ")" "outside tmux, the count alone"
+
+# Opening or adding to a pre-1.7 checklist moves it; a window that kept the old path forgets it,
+# so the next count looks the file up where it is now.
+ow=$(tmux new-window -d -P -F '#{window_id}' -t counted -c "$PROJ/older" 'sleep 300')
+TMUX="$sock,0,0" "$TRAILS" checklist --count "$PROJ/older" "$ow" >/dev/null
+assert_eq "$(tmux show-options -wqv -t "$ow" @trails_checklist)" "$PROJ/older/.scratch/trails/notes.md" "the old path kept"
+(cd "$PROJ/older" && "$TRAILS" note "moves it") >/dev/null
+assert_file "$PROJ/older/.trails/checklist.md" "the old checklist moved"
+assert_eq "$(tmux show-options -wqv -t "$ow" @trails_checklist)" "" "and the window forgot its old path"
+assert_eq "$(tmux show-options -wqv -t "$cw" @trails_checklist)" "$NOTES" "another checklist's window, untouched"
+tmux kill-session -t counted
+
 # A directory that isn't there is refused, not made.
 assert_match "$("$TRAILS" checklist "$T/no-such" 2>&1 </dev/null)" "no such directory" "a missing directory, said so"
 [ -e "$T/no-such" ] && fail "the checklist made $T/no-such"
@@ -178,4 +209,4 @@ tmux set-environment -gu FZF_DUMP
 # trails tmux-config offers the checklist on prefix N, and its count in the status line, after the
 # current trail's task and before the clock.
 assert_match "$("$TRAILS" tmux-config)" "bind -N \"[^\"]*\" N display-popup .*\"'$TRAILS' checklist\"" "the binding"
-assert_match "$("$TRAILS" tmux-config)" "^set -g status-right \"#\\{\\?@trails_window,.*\\}#\\('$TRAILS' checklist --count .*\\)%H:%M \"" "the task, the count, then the clock"
+assert_match "$("$TRAILS" tmux-config)" "^set -g status-right \"#\\{\\?@trails_window,.*\\}#\\{\\?@trails_checklist,#\\(awk '#\\{@trails_count_awk\\}' '#\\{@trails_checklist\\}' 2>/dev/null\\),#\\('$TRAILS' checklist --count .* '#\\{\\?@trails_dir,#\\{window_id\\},\\}'\\)\\}%H:%M \"" "the task, the count (a trail's kept checklist with awk alone, else trails), then the clock"

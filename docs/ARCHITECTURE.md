@@ -953,6 +953,23 @@ The status line's count is `checklist_count` on tmux's `status-interval`: a
 so one that shows nothing leaves none behind.
 Adding or ticking an item refreshes it at once (`refresh-client -S`).
 
+Finding the file is most of what that job costs: trails' start, `git`, the
+config, about 60 processes every interval, where counting is one `awk`.
+Endpoint-security agents inspect every process a machine starts, so a trail's
+window keeps the answer. Given the window too, `checklist_count` sets the file's
+path as its `@trails_checklist`, on the server whose status line asked
+(`$TMUX`, which needn't be trails' own), and from then on the `status-right`
+runs only `awk` on that path, with the program from the global
+`@trails_count_awk` (`CHECKLIST_COUNT_AWK`, which `checklist_count` runs too).
+The file is still read every interval, so an edit made outside trails, in
+another editor or arriving through a synced `data` folder, shows as before.
+Only a trail's window keeps one: its directory is fixed, where a plain pane's
+changes with every `cd`, so a plain pane still runs trails each time. When
+`checklist_file` moves a pre-1.7 checklist, `checklist_forget` clears the path
+from every window that kept it. A `data` or `notes` changed in the config
+reaches an open trail when its window is new, or its `@trails_checklist` is
+unset.
+
 ## The map
 
 `trails map` is a tmux session named `trails_map` whose panes are each a tmux

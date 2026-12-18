@@ -4012,6 +4012,10 @@ tools() {
 #   trails checklist --count   "☑ open/total " for the status line, nothing without items
 CHECKLIST_DEFAULT=.trails/checklist.md
 CHECKLIST_OLD=".scratch/trails/checklist.md .scratch/trails/notes.md"
+# The count, as one awk program: checklist_count runs it, and the status line runs it on its own
+# on a trail's checklist, from the global @trails_count_awk (see checklist_count). No single
+# quote in it, as the status line quotes it with them.
+CHECKLIST_COUNT_AWK='/^[-*] \[[ xX]\] / { n++; if (substr($0, 4, 1) == " ") o++ } END { if (n) printf "☑ %d/%d · ", o, n }'
 
 # The config's "data" folder, ~ expanded, or nothing. Anything but a non-empty string is a typo,
 # and reads as unset with a warning, as a bad mode does.
@@ -4139,7 +4143,8 @@ checklist_file() {
       if [ "${2:-}" = look ]; then
         nf_path=$nf_old
       else
-        mkdir -p "$(dirname "$nf_path")" 2>/dev/null && mv "$nf_old" "$nf_path" 2>/dev/null
+        mkdir -p "$(dirname "$nf_path")" 2>/dev/null && mv "$nf_old" "$nf_path" 2>/dev/null &&
+          checklist_forget "$nf_old"
       fi
       break
     done
@@ -4268,11 +4273,34 @@ checklist_copy() {
 
 # For the status line: "☑ open/total · " for the checklist of directory $1, the separator
 # before the clock with it, nothing when it has no items. Read on tmux's status-interval, so it does no more than count.
+#
+# Finding the file is most of the cost: trails' own start, git, the config. So with $2, the
+# trail's window the count is for, it keeps the file's path in that window's @trails_checklist,
+# and from then on the status line runs only awk on that path, every interval: a couple of
+# processes, not dozens. Endpoint-security agents inspect every process started, and this ran
+# every few seconds. It is still read each time, so an edit from an editor, or from another
+# machine through a synced folder, shows as before. Only a trail's window: its directory is
+# fixed, where a plain pane's can change with every cd. The option is set on the server whose
+# status line asked ($TMUX), which may not be trails' own. checklist_forget clears it when the
+# file moves; a "data" or "notes" changed in the config reaches an open trail once its window
+# is new, or its @trails_checklist is unset.
 checklist_count() {
   [ -d "${1:-}" ] || return 0
   cn_file=$(checklist_file "$1" look)
+  [ -z "${2:-}" ] || [ -z "${TMUX:-}" ] ||
+    command tmux -S "${TMUX%%,*}" set-option -wq -t "$2" @trails_checklist "$cn_file" 2>/dev/null
   [ -f "$cn_file" ] || return 0
-  awk '/^[-*] \[[ xX]\] / { n++; if (substr($0, 4, 1) == " ") o++ } END { if (n) printf "☑ %d/%d · ", o, n }' "$cn_file"
+  awk "$CHECKLIST_COUNT_AWK" "$cn_file"
+}
+
+# Checklist $1 has moved (checklist_file): trail windows that kept its old path for the status
+# line (@trails_checklist, see checklist_count) drop it, so the next count looks the file up.
+checklist_forget() {
+  [ -n "$USE_TMUX" ] || return 0
+  tmux list-windows -a -F "#{window_id}${US}#{@trails_checklist}" 2>/dev/null |
+    while IFS="$US" read -r cf_win cf_file; do
+      [ "$cf_file" != "$1" ] || tmux set-option -wqu -t "$cf_win" @trails_checklist 2>/dev/null
+    done
 }
 
 # Whether this fzf takes one of the newer options the lists use, asked of fzf itself (it exits
@@ -4448,7 +4476,7 @@ note_cmd() {
 
 # `trails checklist [DIR]`, and the list's own actions: --rows, --toggle, --copy and --text FILE LINE,
 # --enter FILE LABEL TYPED,
-# --count DIR for the status line, --edit DIR [back].
+# --count DIR [WINDOW] for the status line, --edit DIR [back].
 checklist_cmd() {
   case ${1:-} in
     --rows) checklist_rows "$2" ;;
@@ -4458,7 +4486,7 @@ checklist_cmd() {
       ;;
     --copy) checklist_copy "$2" "$3" ;;
     --text) [ -z "${3:-}" ] || checklist_text "$2" "$3" ;;
-    --count) checklist_count "${2:-}" ;;
+    --count) checklist_count "${2:-}" "${3:-}" ;;
     --edit) checklist_open "${2:-$(note_where)}" "${3:-}" ;;
     --enter) checklist_enter "$2" "$3" "${4:-}" ;;
     -*)
@@ -4689,7 +4717,8 @@ bind -N "trails: the live diff in Hunk" H run-shell "TRAILS_CLIENT=#{client_name
 bind -N "trails: rename this trail" R command-prompt -p "rename trail:" "run-shell \"TRAILS_CLIENT=#{client_name} $kq rename '%%'\""
 set -g status-left-length 40
 set -g status-right-length 80
-set -g status-right "$STATUS_TASK_FMT#($kq checklist --count '#{?@trails_dir,#{@trails_dir},#{pane_current_path}}')%H:%M "
+set -g @trails_count_awk '$CHECKLIST_COUNT_AWK'
+set -g status-right "$STATUS_TASK_FMT#{?@trails_checklist,#(awk '#{@trails_count_awk}' '#{@trails_checklist}' 2>/dev/null),#($kq checklist --count '#{?@trails_dir,#{@trails_dir},#{pane_current_path}}' '#{?@trails_dir,#{window_id},}')}%H:%M "
 set -g status-left "$kws$kbadge"
 set -g @trails_bell "#{?window_bell_flag,#[fg=yellow] $kglyph,}"
 set -g @trails_bell_style "#{?window_bell_flag,#[fg=yellow],}"

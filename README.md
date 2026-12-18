@@ -872,7 +872,8 @@ bind -N "trails: the live diff in Hunk" H run-shell "TRAILS_CLIENT=#{client_name
 bind -N "trails: rename this trail" R command-prompt -p "rename trail:" "run-shell \"TRAILS_CLIENT=#{client_name} 'trails' rename '%%'\""
 set -g status-left-length 40
 set -g status-right-length 80
-set -g status-right "#{?@trails_window,…}#('trails' checklist --count '#{?@trails_dir,#{@trails_dir},#{pane_current_path}}')%H:%M "
+set -g @trails_count_awk '…'
+set -g status-right "#{?@trails_window,…}#{?@trails_checklist,#(awk '#{@trails_count_awk}' '#{@trails_checklist}' 2>/dev/null),#('trails' checklist --count '#{?@trails_dir,#{@trails_dir},#{pane_current_path}}' '#{?@trails_dir,#{window_id},}')}%H:%M "
 set -g status-left "[#{?@trails_map,▦ map,#{session_name}}] #{?…}"
 set -g @trails_bell "#{?window_bell_flag,#[fg=yellow] 󰂚,}"
 set -g @trails_bell_style "#{?window_bell_flag,#[fg=yellow],}"
@@ -895,7 +896,7 @@ set -g @window_label_suffix '#{E:@trails_bell}'
 ```
 
 It prints trails' full path where these show `trails`, the full `status-left`
-and `status-right` formats where they show `…`, and `bg=default` for
+and `status-right` formats and the checklist's count program where they show `…`, and `bg=default` for
 `bg=terminal` before tmux 3.8. Both status lines replace yours: set yours after
 the `trails tmux-config` line to keep them. Or paste only the lines you want, and paste again when they change.
 
